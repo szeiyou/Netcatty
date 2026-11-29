@@ -532,8 +532,10 @@ export const HostDetailsPanelContent: React.FC<HostDetailsPanelPropsWithResize> 
   const hasHostProxyOverride = form.directProxy === true
     || form.proxyProfileId !== undefined
     || form.proxyConfig !== undefined;
+  const displayDirectProxy = form.directProxy === true
+    || (!hasHostProxyOverride && effectiveAuthHost.directProxy === true);
   const displayProxyProfileId = resolveDisplayProxyProfileId(form, effectiveAuthHost.proxyProfileId);
-  const displayProxyConfig = form.directProxy
+  const displayProxyConfig = displayDirectProxy
     ? undefined
     : (form.proxyConfig ?? effectiveAuthHost.proxyConfig);
   const selectedProxyProfile = useMemo(
@@ -542,7 +544,7 @@ export const HostDetailsPanelContent: React.FC<HostDetailsPanelPropsWithResize> 
   );
   const hasMissingProxyProfile = Boolean(displayProxyProfileId && !selectedProxyProfile);
   const proxyInherited = !hasHostProxyOverride && Boolean(
-    displayProxyProfileId || displayProxyConfig?.host || displayProxyConfig?.command,
+    displayDirectProxy || displayProxyProfileId || displayProxyConfig?.host || displayProxyConfig?.command,
   );
   const proxySummaryType = hasMissingProxyProfile
     ? t("hostDetails.proxyPanel.missing")
@@ -1688,7 +1690,7 @@ export const HostDetailsPanelContent: React.FC<HostDetailsPanelPropsWithResize> 
         proxyProfiles={proxyProfiles}
         identities={identities}
         selectedProxyProfileId={displayProxyProfileId}
-        directProxy={form.directProxy}
+        directProxy={displayDirectProxy}
         allowClear={hasHostProxyOverride}
         onUpdateProxy={updateProxyConfig}
         onSelectProxyProfile={selectProxyProfile}
@@ -2061,6 +2063,7 @@ export const HostDetailsPanelContent: React.FC<HostDetailsPanelPropsWithResize> 
           proxySummaryType={proxySummaryType}
           proxySummaryLabel={proxySummaryLabel}
           proxySummaryTooltip={proxySummaryTooltip}
+          displayDirectProxy={displayDirectProxy}
           proxyInherited={proxyInherited}
           clearProxyConfig={clearProxyConfig}
         />

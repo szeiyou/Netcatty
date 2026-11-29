@@ -96,6 +96,7 @@ if (!process.versions.electron) {
       // Retained WebGL pixels survive compositor passes, while transparent
       // redraws explicitly clear the old frame rather than leaving ghost text.
       const retainedPane=panes[0];
+      retainedPane.el.style.zIndex='20'; // Keep the sampled pane above the overlapping fixtures.
       const gl=retainedPane.r.term._core._renderService._renderer.value._gl;
       assert.ok(gl,'test requires an active WebGL renderer');
       assert.equal(gl.getContextAttributes().preserveDrawingBuffer,true);
@@ -108,8 +109,14 @@ if (!process.versions.electron) {
         return count;
       };
       await write(retainedPane,'\\x1b[?25l\\x1b[2J\\x1b[Hretained frame');await wait(100);
-      const retainedPixels=alphaPixels();
-      assert.ok(retainedPixels>0,'glyph pixels remain available after browser compositing');
+      // Wait for the first GPU frame instead of assuming a warm renderer.
+      const retainedFrameStart=performance.now();
+      let retainedPixels=alphaPixels();
+      while(retainedPixels===0 && performance.now()-retainedFrameStart<3000) {
+        await wait(50);retainedPixels=alphaPixels();
+      }
+      const retainedFrameWaitMs=Math.round(performance.now()-retainedFrameStart);
+      assert.ok(retainedPixels>0,'glyph pixels remain available after browser compositing '+JSON.stringify({frames:retainedPane.frames,lost:gl.isContextLost(),error:gl.getError(),width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,renderer:gl.getParameter(gl.RENDERER)}));
       await wait(100);
       assert.equal(alphaPixels(),retainedPixels,'idle compositing preserves the last frame');
       await write(retainedPane,'\\x1b[2J\\x1b[H');await wait(100);
@@ -171,7 +178,7 @@ if (!process.versions.electron) {
       await Promise.all(panes.map(p=>write(p,'split-final\\r\\n')));await wait(100);
       assert.ok(panes[0].frames>splitBefore[0] && panes[1].frames>splitBefore[1]);
       assert.deepEqual(panes.slice(2).map((p,i)=>p.frames-splitBefore[i+2]),[0,0,0]);
-      const summary={hiddenFrames,rapidSwitches:12,alternateScreen:true,split:true,sizes:beforeSizes};
+      const summary={retainedFrameWaitMs,hiddenFrames,rapidSwitches:12,alternateScreen:true,split:true,sizes:beforeSizes};
       panes.forEach(p=>p.r.dispose());root.replaceChildren();
       assert.equal(document.querySelectorAll('.xterm').length,0);
       return summary;

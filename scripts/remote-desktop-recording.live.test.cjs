@@ -170,6 +170,13 @@ if (!process.versions.electron) {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await new Promise((r) => setTimeout(r, 450));
 
+      // Encoder startup may exceed the fixed capture interval on software rendering.
+      const startupDeadline = performance.now() + 5000;
+      while (chunkCount === 0 && performance.now() < startupDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.ok(chunkCount > 0, 'MediaRecorder must emit a startup chunk within 5 seconds');
+
       await new Promise((resolve) => {
         recorder.addEventListener('stop', resolve, { once: true });
         recorder.stop();

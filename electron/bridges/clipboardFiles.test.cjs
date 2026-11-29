@@ -2,6 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const {
   createClipboardImageFileName,
@@ -11,6 +13,7 @@ const {
   parseClipboardTextFilePaths,
   readClipboardFiles,
   readClipboardImage,
+  readClipboardImagePngBytes,
 } = require("./clipboardFiles.cjs");
 
 const createFs = (entries) => ({
@@ -45,19 +48,16 @@ test("decodes Windows CF_HDROP clipboard buffers", () => {
 });
 
 test("parses text and uri-list clipboard file urls", () => {
-  const fsImpl = createFs({
-    "/Users/me/a.txt": "file",
-    "/Users/me/folder": "directory",
-  });
-
+  const file = path.resolve("clipboard-fixture", "a.txt");
+  const folder = path.resolve("clipboard-fixture", "folder");
+  const fsImpl = createFs({ [file]: "file", [folder]: "directory" });
   const files = parseClipboardTextFilePaths(
-    "file:///Users/me/a.txt\nfile:///Users/me/folder\n/Users/me/missing.txt",
-    { fsImpl, pathImpl: require("node:path") },
+    `${pathToFileURL(file).href}\n${pathToFileURL(folder).href}\n${path.resolve("clipboard-fixture", "missing.txt")}`,
+    { fsImpl, pathImpl: path },
   );
-
   assert.deepEqual(files, [
-    { path: "/Users/me/a.txt", name: "a.txt", isDirectory: false, size: 42 },
-    { path: "/Users/me/folder", name: "folder", isDirectory: true, size: 0 },
+    { path: file, name: "a.txt", isDirectory: false, size: 42 },
+    { path: folder, name: "folder", isDirectory: true, size: 0 },
   ]);
 });
 
@@ -85,21 +85,14 @@ test("ignores plain text paths without file uri formats", () => {
 });
 
 test("reads macOS public.file-url clipboard paths", () => {
-  const fsImpl = createFs({
-    "/Users/me/folder": "directory",
-  });
+  const folder = path.resolve("clipboard-fixture", "folder");
+  const fsImpl = createFs({ [folder]: "directory" });
   const clipboard = {
     availableFormats: () => ["public.file-url"],
-    read: (format) => {
-      if (format === "public.file-url") {
-        return "file:///Users/me/folder";
-      }
-      return "";
-    },
+    read: (format) => format === "public.file-url" ? pathToFileURL(folder).href : "",
   };
-
-  assert.deepEqual(readClipboardFiles({ clipboard, fsImpl, pathImpl: require("node:path") }), [
-    { path: "/Users/me/folder", name: "folder", isDirectory: true, size: 0 },
+  assert.deepEqual(readClipboardFiles({ clipboard, fsImpl, pathImpl: path }), [
+    { path: folder, name: "folder", isDirectory: true, size: 0 },
   ]);
 });
 
@@ -156,6 +149,59 @@ test("creates stable clipboard image file names", () => {
     createClipboardImageFileName(new Date(2026, 5, 11, 3, 4, 5, 6)),
     "netcatty-paste-20260611-030405-006.png",
   );
+});
+
+test("reads native clipboard PNG bytes without a temp directory", async () => {
+  const content = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  const result = await readClipboardImagePngBytes({
+    clipboard: {
+      readImage: () => ({ isEmpty: () => false, toPNG: () => content }),
+      read: () => assert.fail("native image read should take precedence"),
+    },
+  });
+
+  assert.deepEqual(result, content);
+});
+
+test("PNG bytes helper returns null for empty native images or PNG buffers", async () => {
+  assert.equal(await readClipboardImagePngBytes({
+    clipboard: {
+      readImage: () => ({
+        isEmpty: () => true,
+        toPNG: () => assert.fail("empty image must not be encoded"),
+      }),
+    },
+  }), null);
+  assert.equal(await readClipboardImagePngBytes({
+    clipboard: { readImage: () => ({ toPNG: () => Buffer.alloc(0) }) },
+  }), null);
+});
+
+test("PNG bytes helper returns null for missing or failing clipboard reads", async () => {
+  assert.equal(await readClipboardImagePngBytes(), null);
+  assert.equal(await readClipboardImagePngBytes({
+    clipboard: { readImage: () => { throw new Error("clipboard unavailable"); } },
+  }), null);
+});
+
+test("PNG bytes helper converts async clipboard images through nativeImage", async () => {
+  const rawBytes = Buffer.from("jpeg");
+  const pngBytes = Buffer.from("png");
+  const result = await readClipboardImagePngBytes({
+    clipboard: {
+      read: async () => [{
+        types: ["image/jpeg"],
+        getType: async () => new Blob([rawBytes], { type: "image/jpeg" }),
+      }],
+    },
+    nativeImageImpl: {
+      createFromBuffer: (bytes) => {
+        assert.deepEqual(bytes, rawBytes);
+        return { isEmpty: () => false, toPNG: () => pngBytes };
+      },
+    },
+  });
+  assert.deepEqual(result, pngBytes);
 });
 
 test("writes clipboard image to Netcatty temp directory", async () => {
@@ -307,26 +353,22 @@ test("hasClipboardImage is false when clipboard API is unavailable", () => {
 });
 
 test("readClipboardFiles supports Electron 44+ async W3C clipboard.read() text/uri-list", async () => {
-  const fsImpl = createFs({
-    "/Users/me/report.pdf": "file",
-    "/Users/me/docs": "directory",
-  });
+  const file = path.resolve("clipboard-fixture", "report.pdf");
+  const folder = path.resolve("clipboard-fixture", "docs");
+  const fsImpl = createFs({ [file]: "file", [folder]: "directory" });
   const clipboard = {
-    read: async () => [
-      {
-        types: ["text/uri-list"],
-        getType: async (type) => {
-          assert.equal(type, "text/uri-list");
-          return new Blob(["file:///Users/me/report.pdf\r\nfile:///Users/me/docs\r\n"]);
-        },
+    read: async () => [{
+      types: ["text/uri-list"],
+      getType: async (type) => {
+        assert.equal(type, "text/uri-list");
+        return new Blob([`${pathToFileURL(file).href}\r\n${pathToFileURL(folder).href}\r\n`]);
       },
-    ],
+    }],
   };
-
-  const files = await readClipboardFiles({ clipboard, fsImpl, pathImpl: require("node:path") });
+  const files = await readClipboardFiles({ clipboard, fsImpl, pathImpl: path });
   assert.deepEqual(files, [
-    { path: "/Users/me/report.pdf", name: "report.pdf", isDirectory: false, size: 42 },
-    { path: "/Users/me/docs", name: "docs", isDirectory: true, size: 0 },
+    { path: file, name: "report.pdf", isDirectory: false, size: 42 },
+    { path: folder, name: "docs", isDirectory: true, size: 0 },
   ]);
 });
 
@@ -346,6 +388,7 @@ test("readClipboardImage and hasClipboardImage support Electron 44+ async W3C cl
   };
 
   assert.equal(await hasClipboardImage({ clipboard }), true);
+  assert.deepEqual(await readClipboardImagePngBytes({ clipboard }), pngBytes);
   const saved = await readClipboardImage({
     clipboard,
     fsImpl: {

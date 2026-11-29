@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -82,8 +82,14 @@ function assertSdkTypeChecks(source: string) {
   const host = ts.createCompilerHost(compilerOptions, true);
   const fileExists = host.fileExists.bind(host);
   const readCompilerFile = host.readFile.bind(host);
-  host.fileExists = (fileName) => fileName === fixturePath || fileExists(fileName);
-  host.readFile = (fileName) => fileName === fixturePath ? source : readCompilerFile(fileName);
+  const getSourceFile = host.getSourceFile.bind(host);
+  const isFixture = (fileName: string) => normalize(fileName) === fixturePath;
+  host.fileExists = (fileName) => isFixture(fileName) || fileExists(fileName);
+  host.readFile = (fileName) => isFixture(fileName) ? source : readCompilerFile(fileName);
+  host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) =>
+    isFixture(fileName)
+      ? ts.createSourceFile(fileName, source, languageVersion, true)
+      : getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
 
   const program = ts.createProgram([fixturePath], compilerOptions, host);
   const diagnostics = ts.getPreEmitDiagnostics(program)
