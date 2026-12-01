@@ -11,13 +11,14 @@ const validateEvent = createDefinitionValidator("HostDrawnViewEvent");
 
 /** Owns logical views only: never creates a native view or exposes plugin code to the host. */
 class HostDrawnViewHost {
-  constructor({ electron, contributionService, resources, packageStore, permissionEngine, runtimePool, isLocked = () => false, subscribeLock }) {
+  constructor({ electron, contributionService, resources, packageStore, permissionEngine, runtimePool, isLocked = () => false, subscribeLock, logger = console }) {
     this.resources = resources;
     this.packageStore = packageStore ?? null;
     this.permissionEngine = permissionEngine ?? null;
     this.runtimePool = runtimePool ?? null;
+    this.logger = logger ?? null;
     this.electron = electron; this.contributions = contributionService; this.isLocked = isLocked;
-    this.instances = new Map(); this.opening = new Map(); this.closed = false;
+    this.instances = new Map(); this.opening = new Map(); this.activationWaiters = new Set(); this.closed = false;
     this.messageSubscription = contributionService.onDidPostViewMessage((event) => this.receive(event));
     this.changeSubscription = contributionService.onDidChange?.((event) => {
       for (const instance of [...this.instances.values()]) {
@@ -31,6 +32,7 @@ class HostDrawnViewHost {
     });
     this.unsubscribeLock = subscribeLock?.((state) => {
       if (!state.locked) return;
+      this.#rejectActivationWaiters(new Error("Application is locked"));
       for (const opening of this.opening.values()) opening.cancelled = true;
       for (const id of [...this.instances.keys()]) void this.close(id, undefined, "app-locked");
     });
@@ -68,7 +70,7 @@ class HostDrawnViewHost {
       const activation = { pluginId: plugin.id, pluginVersion: plugin.activeVersion, viewId: view.id, runtimeId: identity.runtimeId };
       this.contributions.assertViewActivationCurrent(activation, { context: payload.context });
       const instance = { id, sender, owner, pluginId: plugin.id, viewId: view.id, activation,
-        context: structuredClone(payload.context ?? {}), identity, sequence: 0, lastRawCss: null, lastCanonicalCss: "", rateStart: Date.now(), rateCount: 0, ownerClosed: () => { void this.close(id, undefined, "owner-closed"); },
+        context: structuredClone(payload.context ?? {}), identity, ready: false, sequence: 0, lastRawCss: null, lastCanonicalCss: "", rateStart: Date.now(), rateCount: 0, ownerClosed: () => { void this.close(id, undefined, "owner-closed"); },
         rendererGone: () => { void this.close(id, undefined, "renderer-gone"); }, navigating: null };
       instance.navigating = (details, _url, isInPlace, isMainFrame) => {
         if ((details?.isMainFrame ?? isMainFrame) !== false && (details?.isSameDocument ?? isInPlace) !== true) instance.rendererGone();
@@ -80,6 +82,8 @@ class HostDrawnViewHost {
       ensure();
       this.contributions.assertViewActivationCurrent(activation, { context: payload.context });
       if (this.instances.get(id) !== instance) throw new Error("Plugin view opening was cancelled");
+      instance.ready = true;
+      this.#notifyInstanceReady(instance);
       return { instanceId: id };
     } catch (error) {
       await this.close(id, undefined, "open-failed");
@@ -91,7 +95,14 @@ class HostDrawnViewHost {
   receive(event) {
     if (!event) return;
     const message = event.message;
-    if (!validateMessage(message) || message.kind !== "host-ui.update") return;
+    if (!validateMessage(message) || message.kind !== "host-ui.update") {
+      if (message && typeof message === "object" && message.kind === "host-ui.update") {
+        this.logger?.warn?.(
+          `[HostDrawnViewHost] Dropped schema-invalid update for ${event.viewId ?? "unknown"} (${event.pluginId ?? "unknown"})`,
+        );
+      }
+      return;
+    }
     const instance = this.instances.get(message.instanceId);
     if (!instance || instance.pluginId !== event.pluginId || instance.viewId !== event.viewId || this.isLocked()) return;
     try {
@@ -115,7 +126,13 @@ class HostDrawnViewHost {
           : { viewId: instance.viewId, ...message, css: canonicalCss };
         instance.sender.send("netcatty:plugins:host-ui-update", outgoing);
       }
-    } catch { void this.close(instance.id, undefined, "invalid-update"); }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger?.warn?.(
+        `[HostDrawnViewHost] Closing view ${instance.viewId} (${instance.pluginId}) after invalid update #${message.sequence}: ${reason}`,
+      );
+      void this.close(instance.id, undefined, "invalid-update");
+    }
   }
   prewarm(viewId, sender) {
     if (this.closed || this.isLocked()) return false;
@@ -200,8 +217,92 @@ class HostDrawnViewHost {
       message: { kind: "host-ui.close", instanceId: id } }, { expectedIdentity: instance.identity });
     } catch { /* runtime may already have stopped */ }
   }
+  #notifyInstanceReady(instance) {
+    for (const waiter of [...this.activationWaiters]) {
+      if (
+        waiter.pluginId === instance.pluginId
+        && waiter.viewId === instance.viewId
+        && (!waiter.sender || waiter.sender === instance.sender)
+      ) {
+        waiter.finish(null, instance);
+      }
+    }
+  }
+  #rejectActivationWaiters(error) {
+    for (const waiter of [...this.activationWaiters]) {
+      waiter.finish(error);
+    }
+  }
+  #waitForInstanceReady({ pluginId, viewId, sender, timeoutMs, signal }) {
+    if (this.closed || this.isLocked()) return Promise.reject(new Error("Plugin view host is unavailable"));
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("Plugin view activation was cancelled"));
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return Promise.resolve(null);
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        pluginId,
+        viewId,
+        sender,
+        timer: null,
+        onAbort: null,
+        finish(error, value) {
+          if (!this.active) return;
+          this.active = false;
+          if (this.timer) clearTimeout(this.timer);
+          if (this.onAbort) signal?.removeEventListener("abort", this.onAbort);
+          host.activationWaiters.delete(this);
+          if (error) reject(error);
+          else resolve(value);
+        },
+        active: true,
+      };
+      const host = this;
+      waiter.onAbort = () => waiter.finish(signal?.reason ?? new Error("Plugin view activation was cancelled"));
+      signal?.addEventListener("abort", waiter.onAbort, { once: true });
+      waiter.timer = setTimeout(() => waiter.finish(null, null), timeoutMs);
+      this.activationWaiters.add(waiter);
+    });
+  }
+  async activateViewInstances({ pluginId, viewId, sender = null, params, hasParams = false, timeoutMs = 10_000, signal } = {}) {
+    if (this.closed || this.isLocked()) throw new Error("Plugin view host is unavailable");
+    if (typeof pluginId !== "string" || typeof viewId !== "string" || !viewId.startsWith(`${pluginId}.`)) {
+      throw new TypeError("Invalid plugin view activation target");
+    }
+    const matchingReady = () => [...this.instances.values()].filter((instance) => (
+      instance.ready
+      && instance.pluginId === pluginId
+      && instance.viewId === viewId
+      && (!sender || instance.sender === sender)
+    ));
+    let targets = matchingReady();
+    if (targets.length === 0) {
+      const instance = await this.#waitForInstanceReady({ pluginId, viewId, sender, timeoutMs, signal });
+      if (instance) targets = [instance];
+    }
+    if (targets.length === 0) return { activated: 0 };
+    let activated = 0;
+    for (const instance of targets) {
+      if (this.closed || this.isLocked() || this.instances.get(instance.id) !== instance) continue;
+      this.contributions.assertViewActivationCurrent(instance.activation, { context: instance.context });
+      const message = {
+        kind: "host-ui.activate",
+        instanceId: instance.id,
+        ...(hasParams ? { params: structuredClone(params) } : {}),
+      };
+      if (!validateMessage(message)) throw new TypeError("Invalid plugin view activate message");
+      await this.contributions.runtimeSupervisor.notify(
+        instance.pluginId,
+        "plugin.view.message",
+        { viewId: instance.viewId, message },
+        { expectedIdentity: instance.identity },
+      );
+      activated += 1;
+    }
+    return { activated };
+  }
   async shutdown() {
-    this.closed = true; for (const opening of this.opening.values()) opening.cancelled = true;
+    this.closed = true;
+    this.#rejectActivationWaiters(new Error("Plugin view host shutting down"));
+    for (const opening of this.opening.values()) opening.cancelled = true;
     await Promise.all([...this.instances.keys()].map((id) => this.close(id, undefined, "shutdown")));
     this.messageSubscription?.dispose(); this.changeSubscription?.dispose(); this.unsubscribeLock?.();
     this.resources?.dispose?.();

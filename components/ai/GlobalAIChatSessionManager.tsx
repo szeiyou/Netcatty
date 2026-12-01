@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FolderInput, MoreHorizontal, Pencil, Search, Trash2, X } from 'lucide-react';
+import { CheckSquare, Download, FolderInput, MoreHorizontal, Pencil, RefreshCw, Search, Square, Trash2, X } from 'lucide-react';
 import type { AISession, ExternalAgentConfig } from '../../infrastructure/ai/types';
 import { useI18n } from '../../application/i18n/I18nProvider';
 import { cn } from '../../lib/utils';
@@ -56,6 +56,9 @@ interface GlobalAIChatSessionManagerProps {
   onRebind: (sessionId: string, target: GlobalManagerScopeTarget) => void;
   onRename?: (sessionId: string, title: string) => void;
   onDelete: (sessionId: string) => void;
+  onDeleteMany?: (sessionIds: string[]) => void;
+  /** Re-run LLM title generation for an existing chat (no placeholder gate). */
+  onRegenerateTitle?: (sessionId: string) => void;
   onExport: (sessionId: string) => void;
 }
 
@@ -78,6 +81,8 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
   onRebind,
   onRename,
   onDelete,
+  onDeleteMany,
+  onRegenerateTitle,
   onExport,
 }) => {
   const { t } = useI18n();
@@ -88,6 +93,8 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
   const [moveSession, setMoveSession] = useState<AISession | null>(null);
   const [openMenuSessionId, setOpenMenuSessionId] = useState<string | null>(null);
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [renameDraft, setRenameDraft] = useState('');
   const renameInputRef = useRef<HTMLInputElement>(null);
 
@@ -150,6 +157,36 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
     }
     setRenamingSessionId(null);
     setRenameDraft('');
+  };
+
+  const toggleSelected = (sessionId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(sessionId)) next.delete(sessionId); else next.add(sessionId);
+      return next;
+    });
+  };
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  };
+  const toggleSelectAll = () => {
+    const visibleIds = displayedRows.map((row) => row.session.id);
+    setSelectedIds((prev) => {
+      const allSelected = visibleIds.length > 0 && visibleIds.every((id) => prev.has(id));
+      return allSelected ? new Set() : new Set(visibleIds);
+    });
+  };
+  const commitBulkDelete = () => {
+    if (selectedIds.size === 0) return;
+    const ids = [...selectedIds];
+    if (onDeleteMany) onDeleteMany(ids);
+    else ids.forEach((id) => onDelete(id));
+    exitSelectionMode();
+  };
+  const commitBulkRegenerate = () => {
+    if (!onRegenerateTitle || selectedIds.size === 0) return;
+    selectedIds.forEach((id) => onRegenerateTitle(id));
   };
 
   const getOtherMoveTargets = (session: AISession) =>
@@ -215,6 +252,18 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
             </button>
           )}
         </div>
+        <button
+          type="button"
+          aria-label={t('ai.chat.managerToggleSelection')}
+          title={t('ai.chat.managerToggleSelection')}
+          onClick={() => (selectionMode ? exitSelectionMode() : setSelectionMode(true))}
+          className={cn(
+            'h-8 w-8 shrink-0 grid place-items-center rounded-md transition-colors cursor-pointer',
+            selectionMode ? 'bg-primary/15 text-primary' : 'text-muted-foreground/60 hover:text-foreground hover:bg-muted',
+          )}
+        >
+          <CheckSquare size={14} />
+        </button>
         {showAgentMeta && (
           <Select value={effectiveAgentFilter} onValueChange={setAgentFilter}>
             <SelectTrigger
@@ -236,6 +285,42 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
           </Select>
         )}
       </div>
+      {selectionMode && (
+        <div className="px-3 py-1.5 shrink-0 border-b border-border/30 flex items-center gap-2 text-[12px]">
+          <button
+            type="button"
+            onClick={toggleSelectAll}
+            className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            {displayedRows.length > 0 && displayedRows.every((row) => selectedIds.has(row.session.id))
+              ? <CheckSquare size={13} /> : <Square size={13} />}
+            {t('ai.chat.managerSelectAll')}
+          </button>
+          <span className="text-muted-foreground/60">{t('ai.chat.managerSelectedCount', { n: String(selectedIds.size) })}</span>
+          <div className="ml-auto flex items-center gap-2">
+            {onRegenerateTitle && (
+              <button
+                type="button"
+                disabled={selectedIds.size === 0}
+                onClick={commitBulkRegenerate}
+                className="flex items-center gap-1 rounded px-2 py-1 text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
+              >
+                <RefreshCw size={12} />
+                {t('ai.chat.managerRegenerateTitle')}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={selectedIds.size === 0}
+              onClick={commitBulkDelete}
+              className="flex items-center gap-1 rounded px-2 py-1 text-destructive hover:bg-destructive/10 disabled:opacity-40 cursor-pointer"
+            >
+              <Trash2 size={12} />
+              {t('common.delete')}
+            </button>
+          </div>
+        </div>
+      )}
       <ScrollArea className="flex-1">
         <div className="px-3">
           {filteredRows.length === 0 ? (
@@ -260,13 +345,17 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
                 const canMoveElsewhere = otherMoveTargets.length > 0;
                 const isRenaming = renamingSessionId === row.session.id;
                 const isMenuOpen = openMenuSessionId === row.session.id;
-                const subtitleParts: string[] = [];
-                if (row.scopeLabel) subtitleParts.push(row.scopeLabel);
-                if (showAgentMeta) subtitleParts.push(row.agentLabel);
+                const subtitleParts: Array<{ text: string; bold: boolean; truncate: boolean }> = [];
+                if (row.scopeLabel) {
+                  subtitleParts.push({ text: row.scopeLabel, bold: true, truncate: true });
+                }
+                subtitleParts.push({ text: row.agentLabel, bold: true, truncate: false });
                 if (row.messageCount > 0) {
-                  subtitleParts.push(
-                    t('ai.chat.managerMessagesCount').replace('{n}', String(row.messageCount)),
-                  );
+                  subtitleParts.push({
+                    text: t('ai.chat.managerMessagesCount').replace('{n}', String(row.messageCount)),
+                    bold: false,
+                    truncate: false,
+                  });
                 }
 
                 return (
@@ -275,13 +364,24 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
                       role="button"
                       tabIndex={row.canActivate ? 0 : -1}
                       onClick={() => {
+                        if (selectionMode) {
+                          toggleSelected(row.session.id);
+                          return;
+                        }
                         if (!isRenaming && row.canActivate) activateRow(row);
                       }}
                       onKeyDown={(e) => {
                         if (e.target !== e.currentTarget) return;
-                        if (!isRenaming && row.canActivate && (e.key === 'Enter' || e.key === ' ')) {
-                          e.preventDefault();
-                          activateRow(row);
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          if (selectionMode) {
+                            e.preventDefault();
+                            toggleSelected(row.session.id);
+                            return;
+                          }
+                          if (!isRenaming && row.canActivate) {
+                            e.preventDefault();
+                            activateRow(row);
+                          }
                         }
                       }}
                       className={cn(
@@ -295,6 +395,21 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
                       data-scope-state={row.scopeState}
                     >
                       <div className="min-w-0">
+                        {selectionMode && (
+                          <button
+                            type="button"
+                            aria-label={t('ai.chat.managerSelectRow')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSelected(row.session.id);
+                            }}
+                            className="float-left mr-2 mt-0.5 text-muted-foreground/60 hover:text-primary cursor-pointer"
+                          >
+                            {selectedIds.has(row.session.id)
+                              ? <CheckSquare size={14} className="text-primary" />
+                              : <Square size={14} />}
+                          </button>
+                        )}
                         <div className="flex items-center gap-1.5 min-w-0">
                           {row.isCurrentActive && (
                             <span
@@ -336,12 +451,15 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
                           )}
                         </div>
                         {subtitleParts.length > 0 && (
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground/50 min-w-0">
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground/70 min-w-0">
                             {subtitleParts.map((part, index) => (
                               <React.Fragment key={`${row.session.id}-meta-${index}`}>
                                 {index > 0 && <span aria-hidden>·</span>}
-                                <span className={index === 0 ? 'truncate' : 'shrink-0'}>
-                                  {part}
+                                <span className={cn(
+                                  part.truncate ? 'truncate' : 'shrink-0',
+                                  part.bold && 'font-medium',
+                                )}>
+                                  {part.text}
                                 </span>
                               </React.Fragment>
                             ))}
@@ -385,6 +503,20 @@ export const GlobalAIChatSessionManager: React.FC<GlobalAIChatSessionManagerProp
                               >
                                 <Pencil size={12} className="shrink-0 text-muted-foreground" />
                                 <span>{t('ai.chat.renameChat')}</span>
+                              </button>
+                            )}
+                            {onRegenerateTitle && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMenuSessionId(null);
+                                  onRegenerateTitle(row.session.id);
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-foreground/85 hover:bg-muted cursor-pointer"
+                              >
+                                <RefreshCw size={12} className="shrink-0 text-muted-foreground" />
+                                <span>{t('ai.chat.managerRegenerateTitle')}</span>
                               </button>
                             )}
                             <button

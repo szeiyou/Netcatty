@@ -320,6 +320,10 @@ export type HostDrawnViewMessage = ({
   kind: "host-ui.event";
   instanceId: string;
   event: HostDrawnViewEvent;
+}) | ({
+  kind: "host-ui.activate";
+  instanceId: string;
+  params?: JsonValue;
 });
 
 export type HostDrawnViewOpenRequest = {
@@ -336,6 +340,10 @@ export type HostFileDialogFilter = {
   extensions: Array<string>;
 };
 
+export type HostFileHandleBindRequest = {
+  handleId: string;
+};
+
 export type HostFileHandleCloseRequest = {
   handleId: string;
 };
@@ -345,6 +353,16 @@ export type HostFileHandleReadRequest = {
   offset?: number;
   length?: number;
   encoding?: "base64" | "utf8";
+};
+
+export type HostFileHandleReopenRequest = {
+  bindingToken: string;
+  readAs?: "bytes" | "utf8";
+  maxBytes?: number;
+};
+
+export type HostFileHandleRevokeRequest = {
+  bindingToken: string;
 };
 
 export type HostFileHandleWriteRequest = {
@@ -2335,6 +2353,19 @@ export type ViewContribution = {
 };
 
 export type ViewLocation = "aside" | "panel" | "tab" | "modal" | "vault-page" | "terminal-sidebar";
+
+export type ViewOpenLimits = {"maxParamsBytes":16384};
+
+export type ViewOpenParams = {
+  viewId: ContributionId;
+  params?: JsonValue;
+};
+
+export type ViewOpenResult = {
+  opened: boolean;
+  focused: boolean;
+  location?: ViewLocation;
+};
 
 export type WireIntegerLimits = {"maxSafeInteger":9007199254740991};
 
