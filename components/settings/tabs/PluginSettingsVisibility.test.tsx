@@ -71,7 +71,12 @@ test('real Settings logging and Ask dialogs open, nest and dismiss correctly', a
     assert.equal((await pending).decision, 'deny');
     assert.equal(document.querySelector('[role="dialog"]'), null);
   } finally {
-    await act(async () => root.unmount()); host.shutdown(); dom.window.close();
+    await act(async () => root.unmount());
+    host.shutdown();
+    // Radix dispatches focus-restoration events on a deferred task after unmount.
+    // Keep the JSDOM Event constructors installed until that task has completed.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    dom.window.close();
     for (const [key, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
   }
 });
