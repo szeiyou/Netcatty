@@ -533,6 +533,10 @@ function createPreloadApi(ctx) {
     ipcRenderer.invoke('netcatty:local:sessionDirectory', { sessionId, operation, path }),
   readLocalSessionGitHead: (sessionId, cwd) =>
     ipcRenderer.invoke("netcatty:local:gitHead", { sessionId, cwd }),
+  listLocalSessionGitBranches: (sessionId, cwd, worktreeRoot) =>
+    ipcRenderer.invoke("netcatty:local:gitBranch", { sessionId, cwd, worktreeRoot }),
+  readLocalSessionGitChanges: (sessionId, cwd, worktreeRoot, refresh) =>
+    ipcRenderer.invoke("netcatty:local:gitChanges", { sessionId, cwd, worktreeRoot, refresh }),
   getSessionRemoteInfo: async (sessionId) => {
     return ipcRenderer.invoke("netcatty:ssh:remoteInfo", { sessionId });
   },
@@ -1793,6 +1797,8 @@ function createPreloadApi(ctx) {
     }),
 
   // Save dialog for file downloads
+  aiChatSaveTextFile: ({ name, content } = {}) =>
+    ipcRenderer.invoke("netcatty:ai:save-chat-text-file", { name, content }),
   showSaveDialog: (defaultPath, filters, directoryOptions) =>
     ipcRenderer.invoke("netcatty:showSaveDialog", { defaultPath, filters, directoryOptions }),
   selectDirectory: (title, defaultPath, directoryOptions) =>
@@ -2297,7 +2303,7 @@ function createPreloadApi(ctx) {
     return ipcRenderer.invoke("netcatty:ai:vault-agent:response", { requestId, result });
   },
   // SDK external agent streaming
-  aiSdkAgentStream: async (requestId, chatSessionId, sdkBackend, prompt, cwd, providerId, model, existingSessionId, historyMessages, images, toolIntegrationMode, defaultTargetSession, userSkillsContext, agentEnv, agentCommand, codexRuntime, permissionMode, codebuddyOptions) => {
+  aiSdkAgentStream: async (requestId, chatSessionId, sdkBackend, prompt, cwd, providerId, model, existingSessionId, historyMessages, images, toolIntegrationMode, defaultTargetSession, userSkillsContext, agentEnv, agentCommand, codexRuntime, permissionMode, codebuddyOptions, chooseGrokMode, allowNativeUserQuestions) => {
     const advanced = codebuddyOptions && typeof codebuddyOptions === "object"
       ? {
           effort: codebuddyOptions.effort,
@@ -2327,6 +2333,8 @@ function createPreloadApi(ctx) {
       agentCommand,
       codexRuntime,
       permissionMode,
+      ...(chooseGrokMode === true ? { chooseGrokMode: true } : {}),
+      ...(allowNativeUserQuestions === true ? { allowNativeUserQuestions: true } : {}),
       ...advanced,
     });
   },

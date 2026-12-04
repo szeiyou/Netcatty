@@ -2,7 +2,7 @@ import { appSurfaceColor } from "../domain/appBackground";
 import { terminalCwdStore } from '../application/state/terminalCwdStore';
 import { useTerminalExternalEditor } from '../application/state/useTerminalExternalEditor';
 import { useTerminalDirectorySession } from '../application/state/useTerminalDirectorySession';
-import { refreshObservedTerminalDirectory, scheduleObservedTerminalDirectoryRefresh } from '../application/state/terminalDirectoryRegistry';
+import { getTerminalDirectory, refreshObservedTerminalDirectory, scheduleObservedTerminalDirectoryRefresh } from '../application/state/terminalDirectoryRegistry';
 import { publishTerminalSelectionTarget } from "../infrastructure/plugins/terminalSelectionRegistry";
 import { usePluginTerminalSelection } from "../application/state/usePluginTerminalSelection";
 import { clearTerminalBroadcastUserInput, markTerminalBroadcastUserInput } from "./terminal/runtime/terminalPacedBroadcast";
@@ -641,12 +641,18 @@ const TerminalComponent: React.FC<TerminalProps> = ({
   const onTerminalDataCaptureRef = useRef(onTerminalDataCapture);
   const onSessionExitRef = useRef(onSessionExit);
   const commandBufferRef = useRef<string>("");
+  const detectCommandPrompt = useCallback((term: XTerm) => {
+    const directory = getTerminalDirectory(sessionId);
+    const macShellCwd = directory?.localPosixSessionId && detectLocalOs(navigator.platform) === "macos"
+      ? directory.getConfirmedCwd() : null;
+    return detectPrompt(term, macShellCwd);
+  }, [sessionId]);
   useEffect(() => registerTerminalCommandInjectionReadyReader(
     sessionId,
     (options) => {
       const term = termRef.current;
       if (!term) return false;
-      const prompt = detectPrompt(term);
+      const prompt = detectCommandPrompt(term);
       const readiness = {
         sensitiveInputActive: passwordPromptActiveRef.current,
         hasLiveTerminal: true,
@@ -663,7 +669,7 @@ const TerminalComponent: React.FC<TerminalProps> = ({
     () => {
       const term = termRef.current;
       if (!term) return null;
-      const prompt = detectPrompt(term);
+      const prompt = detectCommandPrompt(term);
       if (!prompt.isAtPrompt) return null;
       return {
         promptText: prompt.promptText,
@@ -671,7 +677,7 @@ const TerminalComponent: React.FC<TerminalProps> = ({
         pendingTypedInput: commandBufferRef.current,
       };
     },
-  ), [sessionId]);
+  ), [sessionId, detectCommandPrompt]);
   const promptLineBreakStateRef = useRef<PromptLineBreakState>(createPromptLineBreakState());
   const [hasMouseTracking, setHasMouseTracking] = useState(false);
   const mouseTrackingRef = useRef(false);

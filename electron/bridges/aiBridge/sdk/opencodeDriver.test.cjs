@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const {
   buildOpenCodeConfig,
   buildOpenCodePromptParts,
@@ -124,7 +125,7 @@ test("buildOpenCodePromptParts includes supported images as file parts", () => {
     { filename: "bad.svg", mediaType: "image/svg+xml", filePath: "/tmp/bad.svg", base64Data: "def" },
   ]), [
     { type: "text", text: "describe" },
-    { type: "file", mime: "image/png", filename: "shot.png", url: "file:///tmp/shot.png" },
+    { type: "file", mime: "image/png", filename: "shot.png", url: pathToFileURL("/tmp/shot.png").href },
   ]);
 });
 
@@ -148,7 +149,8 @@ test("createOpenCodeProcessEnv creates an opencode shim for arbitrary custom bin
     const shim = path.join(shimDir, "opencode");
     assert.equal(env.OPENCODE_BIN, fakeBin);
     assert.equal(fs.existsSync(shim), true);
-    assert.match(fs.readFileSync(shim, "utf8"), new RegExp(`exec "${fakeBin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    const quotedBin = fakeBin.split("\\").join("\\\\");
+    assert.equal(fs.readFileSync(shim, "utf8"), `#!/bin/sh\nexec "${quotedBin}" "$@"\n`);
   } finally {
     cleanup();
     fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -686,6 +688,133 @@ test("runOpenCodeTurn sends Netcatty context via body.system instead of user par
   });
 
   assert.deepEqual(events.filter((event) => event.k === "text"), [{ k: "text", t: "ok" }]);
+});
+
+test("OpenCode replies or rejects native questions only for its own turn", async () => {
+  const question = (id, sessionID) => ({ type: "question.asked", properties: {
+    id, sessionID, questions: [{ question: "Pick one?", options: [{ label: "Blue" }, { label: "Green" }] }],
+  } });
+  const stream = (async function* () {
+    yield question("other", "other-session");
+    yield question("one", "this-session");
+    yield question("one", "this-session");
+    yield question("two", "this-session");
+    yield { type: "session.idle", properties: { sessionID: "this-session" } };
+  })();
+  let shown = 0;
+  const responses = [];
+  const { emitter } = collector();
+  await runOpenCodeTurn({
+    prompt: "ask", emitter, cwd: "/repo", abortController: new AbortController(),
+    requestUserForm: async (form, _signal, validateContent) => {
+      assert.equal(form.source, "opencode-native");
+      assert.equal(validateContent({ q0: "0" }), true);
+      return ++shown === 1 ? { q0: "0" } : undefined;
+    },
+    openCodeFactory: async ({ config }) => {
+      assert.equal(config.permission.question, "allow");
+      assert.equal(config.permission.edit, "deny");
+      return {
+        client: {
+          global: { event: async () => ({ stream }) },
+          session: { create: async () => ({ data: { id: "this-session" } }), promptAsync: async () => ({}) },
+          question: {
+            list: async () => ({ data: [] }),
+            reply: async (params) => { responses.push(["reply", params.requestID, params.answers]); return { data: true }; },
+            reject: async (params) => { responses.push(["reject", params.requestID]); return { data: true }; },
+          },
+        },
+        server: { close() {} },
+      };
+    },
+  });
+  assert.deepEqual(responses, [["reply", "one", [["Blue"]]], ["reject", "two"]]);
+  assert.equal(shown, 2);
+});
+
+for (const ending of ["session.error", "session.idle", "EOF"]) {
+  test(`OpenCode cancels unanswered questions on ${ending} without waiting for the form`, { timeout: 2000 }, async () => {
+    const shown = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    const question = id => ({ type: "question.asked", properties: {
+      id, sessionID: "s1", questions: [{ question: "Which color?", options: [{ label: "Blue" }] }],
+    } });
+    const stream = (async function* () {
+      yield question("first");
+      await shown.promise;
+      yield question("queued");
+      if (ending !== "EOF") yield { type: ending, properties: { sessionID: "s1", error: "turn failed" } };
+    })();
+    let formSignal;
+    let forms = 0;
+    const responses = [];
+    const { emitter } = collector();
+    try {
+      await runOpenCodeTurn({
+        prompt: "ask", emitter, abortController: new AbortController(),
+        requestUserForm: (_form, signal) => {
+          forms++;
+          formSignal = signal;
+          shown.resolve();
+          return answer.promise;
+        },
+        openCodeFactory: async () => ({
+          client: {
+            global: { event: async () => ({ stream }) },
+            session: { create: async () => ({ data: { id: "s1" } }), promptAsync: async () => ({}) },
+            question: {
+              list: async () => ({ data: [] }),
+              reply: async () => { responses.push("reply"); return { data: true }; },
+              reject: async () => { responses.push("reject"); return { data: true }; },
+            },
+          },
+          server: { close() {} },
+        }),
+      });
+      assert.equal(formSignal.aborted, true);
+    } finally {
+      answer.resolve({ q0: "0" });
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(forms, 1);
+    assert.deepEqual(responses, []);
+  });
+}
+
+test("a failed OpenCode prompt cancels a pending question without sending stale answers", async () => {
+  let show;
+  const shown = new Promise(resolve => { show = resolve; });
+  let cleanedUp = false;
+  let responses = 0;
+  const { emitter, events } = collector();
+  const stream = (async function* () {
+    yield { type: "question.asked", properties: { id: "q1", sessionID: "s1",
+      questions: [{ question: "Pick one?", options: [{ label: "Blue" }] }] } };
+  })();
+  await runOpenCodeTurn({
+    prompt: "ask", emitter, abortController: new AbortController(),
+    requestUserForm: (_form, signal) => new Promise(resolve => {
+      signal.addEventListener("abort", () => { cleanedUp = true; resolve(undefined); }, { once: true });
+      show();
+    }),
+    openCodeFactory: async () => ({
+      client: {
+        global: { event: async () => ({ stream }) },
+        session: {
+          create: async () => ({ data: { id: "s1" } }),
+          promptAsync: async () => { await shown; throw new Error("prompt failed"); },
+          abort: async () => ({}),
+        },
+        question: {
+          list: async () => ({ data: [] }),
+          reject: async () => { responses++; return { data: true }; },
+        },
+      }, server: { close() {} },
+    }),
+  });
+  assert.equal(cleanedUp, true);
+  assert.equal(responses, 0);
+  assert.ok(events.some(event => event.k === "error" && /prompt failed/.test(event.m)));
 });
 
 test("runOpenCodeTurn treats OpenCode part delta events as streamed content", async () => {
