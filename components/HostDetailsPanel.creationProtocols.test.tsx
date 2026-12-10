@@ -7,6 +7,7 @@ import {HostDetailsPanelContent} from './HostDetailsPanel';
 import {HostDetailsConnectionSections} from './HostDetailsConnectionSections';
 import {HostCreationProtocolSelect} from './host-details/HostCreationProtocolSelect';
 import {TooltipProvider} from './ui/tooltip';
+import {Input} from './ui/input';
 import {installDomEnvironment} from './test-support/renderReactDom';
 
 async function withCreation(run:(renderer:ReactTestRenderer)=>Promise<void>) {
@@ -56,4 +57,16 @@ test('compact creation keeps disabled SSH protocol actions on a configured RDP h
  assert.equal(connection(renderer).props.activeProtocolTab,'ssh');
  const text=JSON.stringify(connection(renderer).findAllByType('button').map(b=>b.children.filter(c=>typeof c==='string')));
  assert.match(text,/Add SSH|Switch to SSH/);
+}));
+
+test('compact Telnet creation keeps a cleared port blank and accepts replacement digits',async()=>withCreation(async renderer=>{
+ await act(async()=>{renderer.root.findByType(HostCreationProtocolSelect).props.onChange('telnet');});
+ const port=()=>renderer.root.findAllByType(Input).find(n=>n.props['aria-label']==='port')!;
+ assert.ok(port());
+ await act(async()=>{port().props.onChange({target:{value:'2323'}});});
+ assert.equal(port().props.value,2323);
+ await act(async()=>{port().props.onChange({target:{value:''}});});
+ assert.equal(port().props.value,'');
+ await act(async()=>{port().props.onChange({target:{value:'24'}});});
+ assert.equal(port().props.value,24);
 }));

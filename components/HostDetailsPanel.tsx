@@ -1932,7 +1932,10 @@ export const HostDetailsPanelContent: React.FC<HostDetailsPanelPropsWithResize> 
               </label>
               <label className="space-y-1.5">
                 <span className="text-xs font-semibold">{t("hostDetails.port")}</span>
-                <Input aria-label={t("hostDetails.port")} type="number" min={1} max={65535} value={effectiveTelnetPort} onChange={(event) => update("telnetPort", parseOptionalPortInput(event.target.value))} />
+                <Input aria-label={t("hostDetails.port")} type="number" min={1} max={65535} value={form.telnetPort ?? form.port ?? ""} placeholder={String(effectiveTelnetPort)} onChange={(event) => {
+                  const port = parseOptionalPortInput(event.target.value);
+                  setForm((prev) => ({ ...prev, port, telnetPort: port }));
+                }} />
               </label>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
