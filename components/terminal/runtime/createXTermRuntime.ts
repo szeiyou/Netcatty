@@ -77,6 +77,7 @@ import {
   installEraseInDisplayHandlers,
 } from "../clearTerminalViewport";
 import { pulseCopyOnSelectUserCommand } from "../copyOnSelect";
+import { writeClipboardTextWithFallback } from "../../../application/state/useClipboardBackend";
 import { getTerminalSelectionForClipboard } from "../../../domain/terminalSelection";
 import {
   createKittyKeyboardSessionStateStore,
@@ -112,7 +113,10 @@ import { optionArrowWordJumpSequence } from "./optionArrowWordJump";
 import { commandArrowLineJumpSequence } from "./commandArrowLineJump";
 import { optionYankLastArgSequence } from "./optionYankLastArg";
 import { watchDevicePixelRatio } from "./rendererDprWatch";
-import { dispatchWin32InputModeEvent } from "./win32InputMode";
+import {
+  dispatchWin32InputModeEvent,
+  isWin32SyntheticDummyKeyEvent,
+} from "./win32InputMode";
 import { shouldDeferWebglUntilVisible } from "./webglRendererPolicy";
 import {
   createBoundedLigaturesAddon,
@@ -941,8 +945,8 @@ export const createXTermRuntime = (ctx: CreateXTermRuntimeContext): XTermRuntime
     if (event.clipboardData) {
       event.clipboardData.setData("text/plain", previewSelection);
     } else {
-      void navigator.clipboard.writeText(previewSelection).catch((err) => {
-        logger.warn("[XTerm] History preview copy failed:", err);
+      void writeClipboardTextWithFallback(previewSelection).then((ok) => {
+        if (!ok) logger.warn("[XTerm] History preview copy failed");
       });
     }
     event.preventDefault();
@@ -967,8 +971,8 @@ export const createXTermRuntime = (ctx: CreateXTermRuntimeContext): XTermRuntime
     if (event.clipboardData) {
       event.clipboardData.setData("text/plain", selection);
     } else {
-      void navigator.clipboard.writeText(selection).catch((err) => {
-        logger.warn("[XTerm] Normalized native copy failed:", err);
+      void writeClipboardTextWithFallback(selection).then((ok) => {
+        if (!ok) logger.warn("[XTerm] Normalized native copy failed");
       });
     }
     event.preventDefault();
@@ -1295,8 +1299,8 @@ export const createXTermRuntime = (ctx: CreateXTermRuntimeContext): XTermRuntime
     if (ctx.isRestoringSelectionRef?.current) return;
     const selection = getHistoryPreviewSelectionFromRoot(ctx.container);
     if (selection) {
-      void navigator.clipboard.writeText(selection).catch((err) => {
-        logger.warn("[XTerm] History preview copy-on-select failed:", err);
+      void writeClipboardTextWithFallback(selection).then((ok) => {
+        if (!ok) logger.warn("[XTerm] History preview copy-on-select failed");
       });
     }
   };
@@ -2139,6 +2143,16 @@ export const createXTermRuntime = (ctx: CreateXTermRuntimeContext): XTermRuntime
   };
 
   term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+    // Drop synthetic Win32 menu-masking / dummy virtual key events (e.g. VK 0xE8
+    // from KwikPaste, 0xFF from TieZ/PowerToys, 0x07 from AutoHotkey) before
+    // xterm's Win32InputMode encodes them into CSI <vk>;0;0;..._ records that
+    // PSReadLine turns into stray characters (#4861). Return false immediately
+    // without preventDefault/stopPropagation so OS/clipboard handling is intact
+    // and neither keydown nor keyup leaks to xterm or Win32 tracking maps.
+    if (term.modes.win32InputMode && isWin32SyntheticDummyKeyEvent(e)) {
+      return false;
+    }
+
     // Preserve mouse selection across keystrokes when enabled. xterm.js
     // unconditionally clears the selection on user input
     // (SelectionService.ts: coreService.onUserInput → clearSelection).
@@ -2656,7 +2670,7 @@ export const createXTermRuntime = (ctx: CreateXTermRuntimeContext): XTermRuntime
                 term,
                 ctx.terminalSettingsRef.current?.normalizeTextOnCopy ?? true,
               );
-              if (selection) navigator.clipboard.writeText(selection);
+              if (selection) void writeClipboardTextWithFallback(selection);
               break;
             }
             case "paste": {
@@ -3641,8 +3655,8 @@ export const createXTermRuntime = (ctx: CreateXTermRuntimeContext): XTermRuntime
       const binary = atob(payload);
       const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
       const text = new TextDecoder().decode(bytes);
-      navigator.clipboard.writeText(text).catch((err) => {
-        logger.warn('[XTerm] OSC 52 clipboard write failed:', err);
+      void writeClipboardTextWithFallback(text).then((ok) => {
+        if (!ok) logger.warn('[XTerm] OSC 52 clipboard write failed');
       });
       logger.debug('[XTerm] OSC 52 clipboard write', { length: text.length });
     } catch (err) {

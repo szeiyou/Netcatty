@@ -833,7 +833,7 @@ export const HostDetailsConnectionSections: React.FC<HostDetailsConnectionSectio
         <div className="grid grid-cols-[minmax(0,1fr)_100px] gap-3">
           <label className="min-w-0 space-y-1.5">
             <span className="text-xs font-semibold">{t("hostDetails.section.address")} <span className="text-destructive">*</span></span>
-            <Input aria-label={t("hostDetails.section.address")} placeholder={t("hostDetails.hostname.placeholder")} value={form.hostname} onChange={(event) => update("hostname", event.target.value)} />
+            <Input aria-label={t("hostDetails.section.address")} placeholder={t("hostDetails.hostname.placeholder")} dir="ltr" value={form.hostname} onChange={(event) => update("hostname", event.target.value)} />
           </label>
           <label className="space-y-1.5">
             <span className="text-xs font-semibold">{t("hostDetails.port")}</span>
@@ -869,6 +869,7 @@ export const HostDetailsConnectionSections: React.FC<HostDetailsConnectionSectio
         >
           <Input
             placeholder={t("hostDetails.hostname.placeholder")}
+            dir="ltr"
             value={form.hostname}
             onChange={(e) => update("hostname", e.target.value)}
             className="h-10 w-full"

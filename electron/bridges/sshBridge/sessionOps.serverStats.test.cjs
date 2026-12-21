@@ -99,7 +99,7 @@ function runStatsCommandWithBusyBoxTools(command) {
     "}",
     command,
   ].join("\n");
-  return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  return spawnSync("sh", [], { input: script, encoding: "utf8" });
 }
 
 function runStatsCommandWithBusyBoxSmpTop(command) {
@@ -117,7 +117,7 @@ function runStatsCommandWithBusyBoxSmpTop(command) {
     "df() { return 1; }",
     command,
   ].join("\n");
-  return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  return spawnSync("sh", [], { input: script, encoding: "utf8" });
 }
 
 // Proxmox LXC (CT) guests often expose ZFS datasets / host bind mounts as the
@@ -165,7 +165,7 @@ function runStatsCommandWithPveCtDf(command) {
     "}",
     command,
   ].join("\n");
-  return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  return spawnSync("sh", [], { input: script, encoding: "utf8" });
 }
 
 test("getServerStats falls back to BusyBox tools and excludes loop-backed images", async () => {
@@ -297,7 +297,7 @@ function runStatsCommandWithNetworkFuseDf(command, { forceLegacy = false } = {})
     "}",
     command,
   ].join("\n");
-  return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  return spawnSync("sh", [], { input: script, encoding: "utf8" });
 }
 
 function runStatsCommandWithRootFuseDf(command, filesystemType = "fuse.rclone") {
@@ -315,7 +315,7 @@ function runStatsCommandWithRootFuseDf(command, filesystemType = "fuse.rclone") 
     "}",
     command,
   ].join("\n");
-  return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  return spawnSync("sh", [], { input: script, encoding: "utf8" });
 }
 
 test("getServerStats excludes FUSE mounts using df filesystem types", async () => {
@@ -390,7 +390,7 @@ function runStatsCommandWithUntypedScopedIpv6NfsDf(command) {
     "}",
     command,
   ].join("\n");
-  return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  return spawnSync("sh", [], { input: script, encoding: "utf8" });
 }
 
 test("getServerStats excludes scoped IPv6 NFS sources without filesystem types", async () => {
@@ -485,7 +485,7 @@ function runStatsCommandWithLoopRootDf(command) {
     "}",
     command,
   ].join("\n");
-  return spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  return spawnSync("sh", [], { input: script, encoding: "utf8" });
 }
 
 test("getServerStats keeps a loop-backed root while skipping snap loops", async () => {
@@ -1029,6 +1029,25 @@ test("getServerStats includes host identity, load average, and uptime", async ()
   assert.deepEqual(result.stats.loadAverage, [0.1, 0.2, 0.3]);
 });
 
+test("getServerStats parses system-wide file descriptor usage", async () => {
+  const run = async (fd) => {
+    const sessions = new Map();
+    sessions.set("sid", {
+      type: "ssh",
+      conn: fakeConn(
+        `CPURAW:1000 900|CORES:4|PERCORERAW:|MEMINFO:8000 4000 100 900 0 0|PROCS:|DISKS:|NET:|FD:${fd}|HOST:x`,
+      ),
+    });
+    return makeSessionOps(sessions).getServerStats({ sender: {} }, { sessionId: "sid" });
+  };
+  const ok = await run("1234 9223372036854775807");
+  assert.equal(ok.stats.fdUsed, 1234);
+  assert.equal(ok.stats.fdMax, 9223372036854775807);
+  const missing = await run("");
+  assert.equal(missing.stats.fdUsed, null);
+  assert.equal(missing.stats.fdMax, null);
+});
+
 test("getServerStats derives disk percent when the Capacity field is non-numeric", async () => {
   const sessions = new Map();
   sessions.set("sid", {
@@ -1496,7 +1515,7 @@ test("real macOS stats shell parses the root disk without broken awk escaping", 
         'sw_vers() { echo macOS; }',
         unwrapExecShC(command),
       ].join("\n");
-      const execution = spawnSync("sh", ["-c", script], { encoding: "utf8", timeout: 5000 });
+      const execution = spawnSync("sh", [], { input: script, encoding: "utf8", timeout: 5000 });
       assert.equal(execution.status, 0, execution.stderr);
       assert.doesNotMatch(execution.stderr, /awk:.*(syntax|regular expression)/);
       cb(null, fakeStream(execution.stdout));

@@ -1,6 +1,18 @@
 import type { Messages } from '../types';
 
 export const ruVaultMessages: Messages = {
+  "hostDetails.create.name": "Имя",
+  "hostDetails.create.protocol": "Протокол",
+  "hostDetails.create.ungrouped": "Без группы",
+  "hostDetails.create.group": "Группа",
+  "hostDetails.create.connection": "Подключение",
+  "hostDetails.create.connection.inherit": "По умолчанию для группы",
+  "hostDetails.create.connection.direct": "Напрямую",
+  "hostDetails.create.connection.chain": "Промежуточный SSH-хост",
+  "hostDetails.create.connection.proxy": "Прокси",
+  "hostDetails.create.advanced": "Дополнительные настройки",
+  "hostDetails.create.tags": "Добавить теги...",
+
   // Notes
   'notes.search.placeholder': 'Поиск заметок, хостов, тегов...',
   'notes.action.newNote': 'Новая заметка',
@@ -90,7 +102,11 @@ export const ruVaultMessages: Messages = {
   'vault.hosts.newLocalShell': 'Локальная оболочка (CMD)',
   'vault.hosts.newGroup': 'Новая группа',
   'vault.hosts.import': 'Импорт',
-  'vault.hosts.export': 'Экспорт',
+  'vault.hosts.export': 'Экспорт CSV',
+  'vault.hosts.export.sshConfig': 'Экспорт конфигурации SSH',
+  'vault.hosts.export.sshEmpty': 'Нет SSH-хостов с доступным для экспорта маршрутом',
+  'vault.hosts.export.sshSkipped': 'Пропущено хостов с неподдерживаемым протоколом или маршрутом: {count}',
+  'vault.hosts.export.sshFailed': 'Не удалось экспортировать конфигурацию SSH',
   'vault.hosts.export.toast.success': 'Экспортировано {count} хостов в CSV',
   'vault.hosts.export.toast.successWithSkipped': 'Экспортировано {count} хостов в CSV ({skipped} неподдерживаемых хостов пропущено)',
   'vault.hosts.export.toast.passphrasesSkipped': 'Не удалось прочитать {count} сохранённых парольных фраз ключей; они оставлены пустыми',

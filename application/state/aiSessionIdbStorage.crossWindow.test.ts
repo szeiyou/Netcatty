@@ -30,7 +30,7 @@ test('a peer measuring history waits for an active cross-window read instead of 
       const originalStore = tx.objectStore.bind(tx);
       tx.objectStore = ((name: string) => {
         const store = originalStore(name);
-        if (name === 'sessions' && args[1] === 'readonly' && delayFirstRead) {
+        if (name === 'sessions' && delayFirstRead) {
           const originalGet = store.get.bind(store);
           store.get = ((key: IDBValidKey) => {
             if (!delayFirstRead) return originalGet(key);
